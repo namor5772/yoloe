@@ -13,6 +13,7 @@ __pycache__/
 *.py[cod]
 
 # Model files: large, and downloaded again when needed
+models/
 *.pt
 *.pth
 *.onnx
@@ -25,6 +26,10 @@ mobileclip*.ts
 # What YOLO writes when it runs, and datasets
 runs/
 datasets/
+
+# What the camera app writes when it runs: your own settings, and its log
+settings.json
+*.log
 
 # Photos and videos: personal, and large
 *.jpg

@@ -1,0 +1,16 @@
+# Tested with Python 3.12 on Windows 11 (CPU only).
+# Install with:  .venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# YOLOE itself. Brings PyTorch with it. 8.4.231 is the version the app was built
+# and tested against; it relies on being able to change YOLOE's class list on a
+# loaded model, which older releases did not allow.
+ultralytics>=8.4.231
+
+# Used directly by the app (ultralytics would install these anyway).
+opencv-python
+numpy
+pillow
+
+# Tokenizer for YOLOE's text prompts. Ultralytics installs it by itself the first
+# time it is needed, but that means a pip run in the middle of the app starting.
+clip @ git+https://github.com/ultralytics/CLIP.git

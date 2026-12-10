@@ -1,0 +1,5 @@
+# Batch files only work reliably with Windows line endings.
+*.bat text eol=crlf
+
+# Never let git convert line endings inside the icon.
+*.ico binary
