@@ -1,7 +1,8 @@
 """YOLOE Camera Analyser.
 
 Press the big button: the app takes a photo with the laptop camera, asks YOLOE
-to find the features you ticked, and shows the annotated photo in the viewer.
+to find the features you ticked, and shows the annotated photo in the viewer,
+with a table of the objects found and the centre of each one's box.
 
 Run it with:  .venv\\Scripts\\python.exe yoloe_app.py
 or without a console: double-click run.bat, or the Desktop shortcut that
@@ -18,6 +19,7 @@ import threading
 import tkinter as tk
 import tkinter.font as tkfont
 import traceback
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -106,6 +108,7 @@ def load_settings() -> dict:
         "boxes": True,
         "masks": True,
         "labels": True,
+        "centres": True,
     }
     try:
         saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
@@ -130,7 +133,7 @@ def load_settings() -> dict:
         settings["confidence"] = min(MAX_CONFIDENCE, max(MIN_CONFIDENCE, float(saved["confidence"])))
     if isinstance(saved.get("camera"), int) and 0 <= saved["camera"] <= 9:
         settings["camera"] = saved["camera"]
-    for key in ("boxes", "masks", "labels"):
+    for key in ("boxes", "masks", "labels", "centres"):
         if isinstance(saved.get(key), bool):
             settings[key] = saved[key]
     return settings
@@ -466,21 +469,29 @@ class App:
         self.boxes_var = tk.BooleanVar(value=self.settings["boxes"])
         self.masks_var = tk.BooleanVar(value=self.settings["masks"])
         self.labels_var = tk.BooleanVar(value=self.settings["labels"])
-        self.original_var = tk.BooleanVar(value=False)
+        self.centres_var = tk.BooleanVar(value=self.settings["centres"])
         toggles = (
             ("Boxes", self.boxes_var),
             ("Masks", self.masks_var),
             ("Labels", self.labels_var),
-            ("Original photo", self.original_var),
+            ("Centres", self.centres_var),
         )
-        self.show_checks = {}
+        self.show_checks = {}  # the things drawn on top of the photo
         for column, (text, var) in enumerate(toggles, start=1):
             check = ttk.Checkbutton(show, text=text, variable=var, command=self._on_display_change)
             check.grid(row=0, column=column, padx=(0, px(10)))
             self.show_checks[text] = check
 
+        self.original_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            frame,
+            text="Original photo, with nothing drawn on it",
+            variable=self.original_var,
+            command=self._on_display_change,
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(px(6), 0))
+
         setup = ttk.Frame(frame)
-        setup.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(px(10), 0))
+        setup.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(px(10), 0))
         setup.columnconfigure(1, weight=1)
         ttk.Label(setup, text="Model").grid(row=0, column=0, padx=(0, px(8)))
         self.model_var = tk.StringVar(value=MODEL_SIZES[self.settings["model"]])
@@ -501,21 +512,32 @@ class App:
         frame = ttk.LabelFrame(parent, text="Detections", padding=px(10))
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(1, weight=1)
-        self.summary_var = tk.StringVar(value="No photo yet.")
-        ttk.Label(frame, textvariable=self.summary_var).grid(row=0, column=0, columnspan=2, sticky="w")
 
-        # The tree column (#0) is used for the feature name because it is the only
-        # one that can carry an image: the colour swatch matching the boxes in the photo.
+        header = ttk.Frame(frame)
+        header.grid(row=0, column=0, columnspan=2, sticky="ew")
+        header.columnconfigure(0, weight=1)
+        self.summary_var = tk.StringVar(value="No photo yet.")
+        ttk.Label(header, textvariable=self.summary_var).grid(row=0, column=0, sticky="w")
+        self.photo_size_var = tk.StringVar()  # says what the centre numbers are measured in
+        ttk.Label(header, textvariable=self.photo_size_var, style="Hint.TLabel").grid(row=0, column=1, sticky="e")
+
+        # One row per object. The tree column (#0) holds the number because it is the
+        # only column that can carry an image: the colour swatch matching the object's
+        # box. The number matches the one drawn beside the cross at the box's centre.
         self.table = ttk.Treeview(
-            frame, columns=("count", "matches"), show="tree headings", height=5, selectmode="none"
+            frame, columns=("feature", "confidence", "x", "y"), show="tree headings", height=5, selectmode="none"
         )
-        self.table.heading("#0", text="Feature", anchor="w")
-        self.table.heading("count", text="Count")
-        self.table.heading("matches", text="Confidence of each match", anchor="w")
-        self.table.column("#0", anchor="w", width=px(280), stretch=False)
-        self.table.column("count", anchor="center", width=px(90), stretch=False)
-        self.table.column("matches", anchor="w", width=px(300), stretch=True)
-        self._swatches: list[ImageTk.PhotoImage] = []  # Tk drops images nobody references
+        self.table.heading("#0", text="No.", anchor="w")
+        self.table.heading("feature", text="Feature", anchor="w")
+        self.table.heading("confidence", text="Confidence")
+        self.table.heading("x", text="Centre x")
+        self.table.heading("y", text="Centre y")
+        self.table.column("#0", anchor="w", width=px(86), stretch=False)
+        self.table.column("feature", anchor="w", width=px(220), minwidth=px(90), stretch=True)
+        self.table.column("confidence", anchor="center", width=px(110), stretch=False)
+        self.table.column("x", anchor="center", width=px(100), stretch=False)
+        self.table.column("y", anchor="center", width=px(100), stretch=False)
+        self._swatches: dict[tuple, ImageTk.PhotoImage] = {}  # one per colour; Tk drops images nobody references
         scrollbar = ttk.Scrollbar(frame, orient="vertical", command=self.table.yview)
         self.table.configure(yscrollcommand=scrollbar.set)
         self.table.grid(row=1, column=0, sticky="nsew", pady=(px(6), 0))
@@ -784,8 +806,12 @@ class App:
     def _on_display_change(self) -> None:
         """The slider or a Show box moved: redraw from the stored analysis, no new YOLOE run needed."""
         self._update_confidence_label()
-        # YOLOE's labels are drawn on the boxes, so Labels only applies while Boxes is ticked.
-        self.show_checks["Labels"].state(["!disabled"] if self.boxes_var.get() else ["disabled"])
+        original = self.original_var.get()
+        for name, check in self.show_checks.items():
+            # Nothing is drawn on the original photo. And YOLOE's labels sit on the
+            # boxes, so Labels only applies while Boxes is ticked.
+            usable = not original and (name != "Labels" or self.boxes_var.get())
+            check.state(["!disabled"] if usable else ["disabled"])
         self._later("refresh", self._refresh)
 
     def _refresh(self) -> None:
@@ -821,29 +847,40 @@ class App:
         self.table.delete(*self.table.get_children())
         if self.photo is None:
             self.summary_var.set("No photo yet.")
+            self.photo_size_var.set("")
             return
+        height, width = self.photo.shape[:2]
+        self.photo_size_var.set(f"Photo {width} × {height} pixels. Centres are measured from its top-left corner.")
         if self.analysis is None:
             self.summary_var.set("Analysing…")
             return
-        rows = self.analysis.summary(self._confidence())
-        self._swatches = [self._swatch(colour) for _name, _confidences, colour in rows]
-        for (name, confidences, _colour), swatch in zip(rows, self._swatches):
-            matches = "   ".join(f"{conf:.0%}" for conf in confidences)
-            self.table.insert("", "end", text=f" {name}", image=swatch, values=(len(confidences), matches))
-        total = sum(len(confidences) for _name, confidences, _colour in rows)
-        if total:
-            things = "1 object" if total == 1 else f"{total} objects"
-            kinds = "1 feature" if len(rows) == 1 else f"{len(rows)} features"
-            self.summary_var.set(f"{things} across {kinds} at {self._confidence():.0%} or better")
+
+        shown = self.analysis.detections(self._confidence())
+        for found in shown:
+            self.table.insert(
+                "",
+                "end",
+                text=f" {found.number}",
+                image=self._swatch(found.colour),
+                values=(found.feature, f"{found.confidence:.0%}", round(found.centre[0]), round(found.centre[1])),
+            )
+        if shown:
+            things = "1 object" if len(shown) == 1 else f"{len(shown)} objects"
+            # Counter keeps first-seen order, so the most confident feature comes first.
+            counts = list(Counter(found.feature for found in shown).items())
+            listing = ", ".join(f"{name} ×{count}" for name, count in counts[:8]) + (" …" if len(counts) > 8 else "")
+            self.summary_var.set(f"{things} at {self._confidence():.0%} or better: {listing}")
         else:
             self.summary_var.set(f"Nothing found at {self._confidence():.0%} or better. Try a lower confidence.")
 
     def _swatch(self, colour: tuple[int, int, int]) -> ImageTk.PhotoImage:
         """A small square in a feature's box colour. The outline keeps pale colours visible on white."""
-        side = self.px(14)
-        image = Image.new("RGB", (side, side), colour)
-        ImageDraw.Draw(image).rectangle((0, 0, side - 1, side - 1), outline="#5a5a5a")
-        return ImageTk.PhotoImage(image)
+        if colour not in self._swatches:
+            side = self.px(14)
+            image = Image.new("RGB", (side, side), colour)
+            ImageDraw.Draw(image).rectangle((0, 0, side - 1, side - 1), outline="#5a5a5a")
+            self._swatches[colour] = ImageTk.PhotoImage(image)
+        return self._swatches[colour]
 
     def _image_to_show(self) -> np.ndarray | None:
         if self.photo is None:
@@ -855,6 +892,7 @@ class App:
             boxes=self.boxes_var.get(),
             masks=self.masks_var.get(),
             labels=self.labels_var.get(),
+            centres=self.centres_var.get(),
         )
 
     def _redraw(self) -> None:
@@ -898,6 +936,7 @@ class App:
             "boxes": self.boxes_var.get(),
             "masks": self.masks_var.get(),
             "labels": self.labels_var.get(),
+            "centres": self.centres_var.get(),
         }
         try:
             SETTINGS_FILE.write_text(json.dumps(settings, indent=2), encoding="utf-8")

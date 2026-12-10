@@ -2,7 +2,8 @@
 
 A small Windows desktop app (Python + Tkinter). Press one button and it takes a photo
 with the laptop camera, asks [YOLOE](https://docs.ultralytics.com/models/yoloe/) to find
-the visual features you ticked, and shows the annotated photo in a viewer.
+the visual features you ticked, and shows the annotated photo in a viewer, with a table
+of what it found and where in the photo each thing is.
 
 YOLOE is an *open-vocabulary* detector: it is not limited to a fixed list of classes.
 You describe what to look for in words ("person", "glasses", "red mug") and it outlines
@@ -11,17 +12,19 @@ whatever matches.
 ## What it does
 
 - **Take Photo & Analyse** (or `F5`) takes a photo, analyses it and shows the result,
-  with a box, a coloured mask and a label on everything it found.
+  with a box, a coloured mask and a label on everything it found, and a numbered cross
+  at the centre of each box.
 - **What to look for** is a list of tick boxes. Type your own features into
   *Add your own* (several at once if you separate them with commas). Right-click a
   feature to remove it from the list.
 - **Everything YOLOE can name by itself** ignores the list and lets YOLOE label whatever
   it recognises from its own vocabulary of about 4,600 names. Expect more finds, and more
   odd ones.
-- **Detections**, under the photo, lists each feature found, how many, and how confident
-  YOLOE is about each one. The colour squares match the boxes in the photo.
-- **Min. confidence**, **Boxes**, **Masks**, **Labels** and **Original photo** change the
-  picture instantly; none of them needs a new analysis.
+- **Detections**, under the photo, has one row for each object found: its number, what it
+  is, how confident YOLOE is, and where the centre of its box is, in pixels. The numbers
+  match the crosses in the photo and the colour squares match the boxes.
+- **Min. confidence**, **Boxes**, **Masks**, **Labels**, **Centres** and **Original
+  photo** change the picture instantly; none of them needs a new analysis.
 - **Re-analyse** runs YOLOE again on the photo already on screen, after you change the
   ticked features or the model.
 - **Open Image…** (`Ctrl+O`) analyses a picture file instead of the camera.
@@ -94,6 +97,24 @@ is taken straight away and analysed as soon as loading finishes.
 
 The first analysis after changing the ticked features takes about half a second longer.
 
+## Reading the box centres
+
+*Centre x* and *Centre y* give the middle of each object's box.
+
+- **They are pixels of the photo, not of the screen.** The viewer shrinks or enlarges the
+  photo to fit the window. The line above the table gives the photo's real size, for
+  example 1920 × 1080.
+- **They are measured from the photo's top-left corner**: x runs to the right, y runs
+  down. In a 1920 × 1080 photo the middle is x 960, y 540.
+- **Objects are numbered from the most confident.** Moving *Min. confidence* does not
+  renumber them: raising it only drops the highest numbers.
+- **The middle of the box is not always on the object.** A box is the smallest upright
+  rectangle round the object, so for a person at the edge of the picture, or anything
+  L-shaped, its middle can land beside them.
+
+YOLOE supplies these positions itself, to a fraction of a pixel; the table rounds them to
+whole pixels.
+
 ## If something goes wrong
 
 - **"Camera 0 could not be opened"**: another app (Teams, Zoom, Camera) may be using it,
@@ -109,7 +130,7 @@ The first analysis after changing the ticked features takes about half a second 
 | File | What it holds |
 | --- | --- |
 | `yoloe_app.py` | The window: viewer, feature list, options, detections table. |
-| `detector.py` | The YOLOE wrapper: loads models, sets the features, runs the analysis. |
+| `detector.py` | The YOLOE wrapper: loads models, sets the features, runs the analysis, and lists each object found with the centre of its box. |
 | `camera.py` | Takes one photo with OpenCV. |
 | `windows_shell.py` | Gives the window its own taskbar button and writes shortcut files. |
 | `yoloe_app.ico` | The icon: a camera lens inside the corners of a detection box. |
@@ -143,7 +164,8 @@ and every photo. This repository is public, and photos from a laptop camera are 
 
 The app window opens and operates itself for about twenty seconds: it analyses a sample
 picture, moves the controls, takes a real photo, saves a result and tries a camera that
-does not exist. It also checks the icon and the taskbar identity, and writes a test
+does not exist. It also checks that every centre is the exact middle of its box and has
+a cross drawn on it, checks the icon and the taskbar identity, and writes a test
 shortcut. It prints PASS or FAIL for each check and puts a report, screenshots and that
 shortcut in a temporary folder. It does not touch your `settings.json` or your Desktop.
 

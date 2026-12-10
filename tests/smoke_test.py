@@ -29,6 +29,7 @@ out = Path(args[args.index("--out") + 1]) if "--out" in args else Path(tempfile.
 out.mkdir(parents=True, exist_ok=True)
 
 started = time.perf_counter()
+import numpy as np  # noqa: E402
 import windows_shell  # noqa: E402
 import yoloe_app  # noqa: E402
 from PIL import ImageGrab  # noqa: E402
@@ -56,11 +57,15 @@ report["window_ready_seconds"] = round(time.perf_counter() - started, 2)
 
 
 def table_rows() -> list[list[str]]:
-    return [[app.table.item(i, "text").strip(), *app.table.item(i, "values")] for i in app.table.get_children()]
+    """The Detections table as text: [number, feature, confidence, centre x, centre y] per object."""
+    return [
+        [app.table.item(i, "text").strip(), *(str(value) for value in app.table.item(i, "values"))]
+        for i in app.table.get_children()
+    ]
 
 
 def found() -> set[str]:
-    return {row[0] for row in table_rows()}
+    return {row[1] for row in table_rows()}
 
 
 def check(name: str, passed: bool, detail: object = "") -> None:
@@ -130,6 +135,47 @@ def script():
     check("finds the people and the bus", {"person", "bus"} <= found(), found())
     check("nothing is reported that was not ticked", found() <= set(app.checklist.selected()), found())
 
+    # The centre of each box: in the table, and as a numbered cross on the photo.
+    result = app.analysis._result
+    corners = dict(zip(result.boxes.conf.tolist(), result.boxes.xyxy.tolist()))  # confidence -> x1, y1, x2, y2
+    shown = app.analysis.detections(app._confidence())
+    height, width = app.photo.shape[:2]
+
+    def off_centre(detection) -> float:
+        x1, y1, x2, y2 = corners[detection.confidence]
+        return max(abs(detection.centre[0] - (x1 + x2) / 2), abs(detection.centre[1] - (y1 + y2) / 2))
+
+    check("each centre is the middle of its box", max(off_centre(d) for d in shown) < 0.01)
+    check("the centres lie inside the photo", all(0 <= d.centre[0] <= width and 0 <= d.centre[1] <= height for d in shown))
+    check(
+        "objects are numbered from the most confident",
+        [d.number for d in shown] == list(range(1, len(shown) + 1))
+        and [d.confidence for d in shown] == sorted((d.confidence for d in shown), reverse=True),
+    )
+    check(
+        "the table lists each object with its centre",
+        [(row[0], row[1], row[3], row[4]) for row in table_rows()]
+        == [(str(d.number), d.feature, str(round(d.centre[0])), str(round(d.centre[1]))) for d in shown],
+        table_rows(),
+    )
+    bus = next(d for d in shown if d.feature == "bus")  # in the sample it fills the picture from edge to edge
+    check("the bus's centre is in the middle of the picture", abs(bus.centre[0] - width / 2) < 0.05 * width, bus.centre)
+    marked = app.analysis.render(app._confidence(), centres=True).copy()
+    plain = app.analysis.render(app._confidence(), centres=False).copy()
+    check("crosses are drawn on the photo", not np.array_equal(marked, plain))
+    check(
+        "a cross sits exactly on the centre",
+        marked[round(bus.centre[1]), round(bus.centre[0])].tolist() == [255, 255, 255],
+        marked[round(bus.centre[1]), round(bus.centre[0])].tolist(),
+    )
+    app.centres_var.set(False)
+    app._on_display_change()
+    yield 200
+    check("unticking Centres removes the crosses", np.array_equal(app._image_to_show(), plain))
+    app.centres_var.set(True)
+    app._on_display_change()
+    yield 200
+
     # Display controls redraw from the stored analysis.
     at_25 = app.analysis.count(app._confidence())
     app.confidence_var.set(0.8)
@@ -137,7 +183,12 @@ def script():
     yield 200
     at_80 = app.analysis.count(app._confidence())
     check("the confidence slider filters without a new run", 0 < at_80 < at_25, f"{at_25} -> {at_80}")
-    check("the table follows the slider", sum(int(row[1]) for row in table_rows()) == at_80, table_rows())
+    check("the table follows the slider", len(table_rows()) == at_80, table_rows())
+    check(
+        "objects keep their numbers when the slider moves",
+        [row[0] for row in table_rows()] == [str(number) for number in range(1, at_80 + 1)],
+        table_rows(),
+    )
     app.confidence_var.set(0.25)
     app.boxes_var.set(False)
     app._on_display_change()
@@ -149,6 +200,14 @@ def script():
     app._on_display_change()
     yield 200
     check("Original photo shows the untouched photo", app._image_to_show() is app.photo)
+    check(
+        "nothing was ever drawn on the stored photo",
+        np.array_equal(app.photo, yoloe_app.load_image(str(sample))),
+    )
+    check(
+        "the Show boxes are disabled for the original photo",
+        all("disabled" in box.state() for box in app.show_checks.values()),
+    )
     app.original_var.set(False)
     app._on_display_change()
 
@@ -237,7 +296,10 @@ def finish() -> None:
     try:
         app._on_close()
         saved = json.loads(yoloe_app.SETTINGS_FILE.read_text(encoding="utf-8"))
-        check("settings are saved on closing", saved["mode"] == "selected" and len(saved["features"]) >= 24)
+        check(
+            "settings are saved on closing",
+            saved["mode"] == "selected" and len(saved["features"]) >= 24 and saved["centres"] is True,
+        )
         check("saved settings load back", yoloe_app.load_settings()["features"] == saved["features"])
     except Exception:  # noqa: BLE001
         report["errors"].append(traceback.format_exc())

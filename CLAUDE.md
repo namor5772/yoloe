@@ -7,7 +7,9 @@ both up to date when features or scripts change.
 
 A Tkinter desktop app for Windows. One button takes a photo with the laptop camera,
 YOLOE (Ultralytics YOLOE-26, open-vocabulary detection and segmentation) looks for the
-features the user ticked, and the annotated photo is shown in a viewer.
+features the user ticked, and the annotated photo is shown in a viewer. A table under it
+lists every object found, numbered to match a cross drawn at the centre of its box, with
+that centre's position in pixels.
 
 ## Commands
 
@@ -33,7 +35,7 @@ redirects `SETTINGS_FILE` to a temp folder, so it never touches the user's setti
 | File | Role |
 | --- | --- |
 | `yoloe_app.py` | `App` (the window) and `FeatureChecklist` (scrollable tick boxes). Entry point. |
-| `detector.py` | `Detector` (loads models, sets prompts, runs YOLOE) and `Analysis` (one photo's detections, redrawable). |
+| `detector.py` | `Detector` (loads models, sets prompts, runs YOLOE), `Analysis` (one photo's detections, redrawable) and `Detection` (one object: number, feature, confidence, box centre, colour). |
 | `camera.py` | `capture_photo()`, one frame via OpenCV, with a watchdog thread. |
 | `windows_shell.py` | COM through ctypes: `identify_window()` (taskbar identity) and `create_shortcut()` (.lnk files). |
 | `yoloe_app.ico` | The icon, committed. Never edit it by hand: change `tools/make_icon.py` and re-run it. |
@@ -65,6 +67,15 @@ PC OneDrive has moved it, so `%USERPROFILE%\Desktop` is the wrong place.
 - **YOLOE always runs at `MIN_CONFIDENCE` (5 %).** `Analysis` keeps every detection and
   the slider filters them. Do not pass the slider value to `predict()`: the slider would
   then need a new run for every move.
+- **Objects are numbered once per analysis, by confidence over every stored detection.**
+  `Analysis.detections(confidence)` is therefore always the first N of one fixed list,
+  and an object keeps its number while the slider moves. Do not number per view: the
+  cross on the photo and the table row would stop agreeing with what the user saw a
+  moment ago.
+- **Box centres are `boxes.xywh[:, :2]`**: photo pixels, origin top-left, y downwards.
+  They are not screen positions; `_redraw` scales the photo to fit the viewer.
+  `Analysis._mark_centres` draws on the array `Results.plot()` returns, which is a fresh
+  copy each time, never on the stored photo.
 - **The ticked features are the real prompts; do not prompt with the whole list and
   filter by tick afterwards.** Each anchor keeps only its best class, so prompts compete.
   Verified on the sample picture: `("man",)` finds two people, `("person", "man")` labels
