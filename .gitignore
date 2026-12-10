@@ -1,0 +1,45 @@
+# Files and folders git leaves out. This repo is public: what git leaves
+# out never reaches GitHub. To commit one of them anyway: git add -f FILE
+
+# Secrets: API keys and passwords
+.env
+.env.*
+!.env.example
+
+# Python: the virtual environment and compiled code
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Model files: large, and downloaded again when needed
+*.pt
+*.pth
+*.onnx
+*.engine
+*.torchscript
+*_ncnn_model/
+*_openvino_model/
+mobileclip*.ts
+
+# What YOLO writes when it runs, and datasets
+runs/
+datasets/
+
+# Photos and videos: personal, and large
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.webp
+*.mp4
+*.avi
+*.mov
+
+# Windows and Mac
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Claude Code's settings for one PC
+.claude/settings.local.json
